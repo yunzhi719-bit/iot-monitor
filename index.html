@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>室內過敏原環境風險監測系統</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eaf2f3;--card:#fff;--ink:#12343b;--sub:#52727a;--line:#cfe0e3;--c1:#23875a;--c2:#b77900;--c3:#c4392f}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0d1f24;--card:#153038;--ink:#e4f1f3;--sub:#9dbcc3;--line:#29505a;--c1:#5fd19a;--c2:#f0b84a;--c3:#ff7b70}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Sans TC',sans-serif;line-height:1.7}
+main{max-width:760px;margin:auto;padding:20px 16px 48px}
+h1{font-size:1.6rem;margin:0}h2{font-size:1.15rem;margin:32px 0 8px}
+.sub{color:var(--sub);margin:4px 0}
+.card{background:var(--card);border-radius:14px;padding:16px;overflow-x:auto}
+.now{border-top:8px solid var(--line);margin-top:16px}
+.big{display:flex;gap:32px;flex-wrap:wrap;font-size:3rem;font-weight:700}
+.big small{display:block;font-size:.9rem;font-weight:400;color:var(--sub)}
+.l1{color:var(--c1)}.l2{color:var(--c2)}.l3{color:var(--c3)}
+#demo{background:#ffe08a;color:#3b2c00;padding:10px 14px;border-radius:10px;font-weight:700;margin-top:12px}
+input,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.strip{display:grid;grid-template-columns:repeat(24,1fr);gap:2px;margin:12px 0 2px}
+.strip i{height:28px;border-radius:3px;background:var(--line)}
+.strip i.l1,.strip i.l2,.strip i.l3{background:currentColor}
+.axis{display:flex;justify-content:space-between;font-size:.8rem;color:var(--sub)}
+table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+</style>
+</head>
+<body>
+<main>
+<h1>室內過敏原環境風險監測系統</h1>
+<p class="sub">用溫濕度判斷環境是否有利塵蟎、黴菌滋生，並保留每個時段的紀錄。</p>
+<div id="demo" hidden>展示模式：目前畫面是模擬資料，不是感測器實測值。</div>
+
+<section class="card now" id="now" aria-live="polite">
+  <div class="sub" id="status">讀取中…</div>
+  <div class="big"><div><span id="t">--</span><small>溫度 °C</small></div><div><span id="h">--</span><small>相對濕度 %</small></div></div>
+  <h2 id="risk" style="margin-top:8px">--</h2>
+  <div id="advice"></div>
+</section>
+
+<h2>歷史紀錄</h2>
+<p><label>選擇日期 <input type="date" id="date"></label> <button id="csv">下載 CSV</button></p>
+<div class="card">
+  <div id="msg" class="sub"></div>
+  <div class="strip" id="strip" role="img" aria-label="各小時風險等級，詳細數值見下方表格"></div>
+  <div class="axis"><span>0 時</span><span>6 時</span><span>12 時</span><span>18 時</span><span>24 時</span></div>
+  <p class="sub">綠：低風險　黃：中風險　紅：高風險　灰：沒有資料</p>
+  <div style="height:260px"><canvas id="chart"></canvas></div>
+</div>
+
+<h2>每小時平均</h2>
+<div class="card"><table><thead><tr><th>時段</th><th>溫度</th><th>濕度</th><th>風險</th><th>筆數</th></tr></thead><tbody id="rows"></tbody></table></div>
+
+<h2>風險判斷標準</h2>
+<div class="card"><table>
+<tr><th>等級</th><th>條件（RH 為相對濕度）</th><th>紅色 LED</th></tr>
+<tr><td class="l1">1 低風險</td><td>RH 40–50%，且未達高風險</td><td>熄滅</td></tr>
+<tr><td class="l2">2 中風險</td><td>RH 低於 40% 或高於 50%，且未達高風險</td><td>閃爍</td></tr>
+<tr><td class="l3">3 高風險</td><td>RH 高於 60%；或 25–30°C 且 RH 達 55%</td><td>亮燈</td></tr>
+</table></div>
+<p class="sub">本分級是課堂專題自訂的工程判斷規則，參考衛教建議的<a href="https://www.commonhealth.com.tw/article/78831" style="color:inherit">室內濕度 40–60%</a>，並非醫療診斷。DHT11 有量測誤差（濕度約 ±5%），也無法直接偵測塵蟎或黴菌。</p>
+<p class="sub">靜宜大學人工智慧應用學系　物聯網專題</p>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+// ===== 只需要改這裡 =====
+const CHANNEL_ID = "";     // ThingSpeak 頻道編號，留空 = 展示模式
+const READ_KEY = "";       // 公開頻道留空
+// ========================
+const $ = id => document.getElementById(id);
+const NAMES = ["", "低風險", "中風險", "高風險"];
+let records = [], chart;
+
+function level(t, h){
+  if (h > 60 || (t >= 25 && t <= 30 && h >= 55)) return 3;
+  return (h > 50 || h < 40) ? 2 : 1;
+}
+function advice(t, h){
+  const l = level(t, h);
+  if (l === 3) return "建議開啟除濕機，並保持通風。";
+  if (l === 1) return "環境良好，維持即可。";
+  return h < 40 ? "空氣偏乾，不需除濕，可適度增加濕度。" : "濕度略高，建議適度除濕。";
+}
+function demo(start){
+  const out = [];
+  for (let m = 0; m < 1440; m += 10){
+    const time = new Date(+start + m * 60000);
+    if (time > new Date()) break;
+    const w = Math.sin((m / 1440) * 2 * Math.PI);
+    out.push({time, t: +(26 + 2.5 * Math.sin((m - 540) / 229)).toFixed(1), h: Math.round(55 + 12 * w)});
+  }
+  return out;
+}
+async function feeds(query){
+  const url = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?${query}` + (READ_KEY ? `&api_key=${READ_KEY}` : "");
+  const res = await fetch(url, {cache: "no-store"});
+  if (!res.ok) throw new Error(res.status);
+  const data = await res.json();
+  return data.feeds.filter(f => f.field1 && f.field2)
+    .map(f => ({time: new Date(f.created_at), t: +f.field1, h: +f.field2}));
+}
+const dayStart = () => new Date($("date").value + "T00:00:00");
+
+async function showNow(){
+  try{
+    let last;
+    if (CHANNEL_ID) last = (await feeds("results=1")).pop();
+    else { const d = new Date(); d.setHours(0,0,0,0); last = demo(d).pop(); }
+    if (!last){ $("status").textContent = "尚無資料，請先啟動感測裝置。"; return; }
+    const old = CHANNEL_ID && Date.now() - last.time > 180000;
+    const l = level(last.t, last.h);
+    $("status").textContent = (!CHANNEL_ID ? "模擬資料" : old ? "⚪ 裝置離線，以下是最後一筆資料" : "🟢 裝置已連線") + "｜" + last.time.toLocaleString("zh-TW");
+    $("t").textContent = last.t;
+    $("h").textContent = last.h;
+    $("risk").textContent = `Level ${l} ${NAMES[l]}`;
+    $("risk").className = "l" + l;
+    $("advice").textContent = advice(last.t, last.h);
+    $("now").style.borderTopColor = `var(--c${l})`;
+  }catch(e){ $("status").textContent = "讀取失敗，請檢查網路、頻道編號與公開設定。"; }
+}
+
+async function showDay(){
+  const picked = $("date").value;
+  if (!picked) return;
+  $("msg").textContent = "讀取中…";
+  const start = dayStart(), end = new Date(+start + 86399000);
+  const utc = d => d.toISOString().slice(0,19).replace("T","%20");
+  let data;
+  try{ data = CHANNEL_ID ? await feeds(`start=${utc(start)}&end=${utc(end)}`) : demo(start); }
+  catch(e){ data = null; }
+  if (picked !== $("date").value) return;
+  records = data || [];
+  $("msg").textContent = !data ? "讀取失敗，請稍後再試。" : data.length ? `${picked}，共 ${data.length} 筆` : "這一天沒有紀錄，請選其他日期。";
+  $("strip").innerHTML = ""; $("rows").innerHTML = "";
+  for (let hour = 0; hour < 24; hour++){
+    const g = records.filter(r => r.time.getHours() === hour);
+    const cell = document.createElement("i");
+    $("strip").append(cell);
+    if (!g.length) continue;
+    const t = g.reduce((s,r) => s + r.t, 0) / g.length;
+    const h = g.reduce((s,r) => s + r.h, 0) / g.length;
+    const l = level(t, h);
+    cell.className = "l" + l;
+    cell.title = `${hour} 時：${NAMES[l]}`;
+    $("rows").insertAdjacentHTML("beforeend", `<tr><td>${String(hour).padStart(2,"0")}:00</td><td>${t.toFixed(1)}°C</td><td>${h.toFixed(0)}%</td><td class="l${l}">${NAMES[l]}</td><td>${g.length}</td></tr>`);
+  }
+  if (!window.Chart) return;
+  if (chart) chart.destroy();
+  chart = new Chart($("chart"), {type:"line", data:{
+    labels: records.map(r => r.time.toTimeString().slice(0,5)),
+    datasets: [{label:"溫度 °C", data:records.map(r => r.t), borderColor:"#e0663f", pointRadius:0},
+               {label:"濕度 %", data:records.map(r => r.h), borderColor:"#2196a6", pointRadius:0}]},
+    options:{maintainAspectRatio:false, animation:false, interaction:{mode:"index",intersect:false},
+             scales:{x:{ticks:{maxTicksLimit:7}}, y:{suggestedMin:0, suggestedMax:100}}}});
+}
+
+$("csv").onclick = () => {
+  if (!records.length) return;
+  const text = "\ufeff時間,溫度,濕度,風險等級\n" + records.map(r => `${r.time.toLocaleString("sv")},${r.t},${r.h},${level(r.t,r.h)}`).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], {type:"text/csv"}));
+  a.download = (CHANNEL_ID ? "" : "模擬資料_") + $("date").value + ".csv";
+  a.click();
+};
+$("demo").hidden = !!CHANNEL_ID;
+$("date").value = new Date().toLocaleDateString("sv");
+$("date").onchange = showDay;
+showNow(); showDay();
+setInterval(showNow, 30000);
+setInterval(() => { if ($("date").value === new Date().toLocaleDateString("sv")) showDay(); }, 60000);
+</script>
+</body>
+</html>
